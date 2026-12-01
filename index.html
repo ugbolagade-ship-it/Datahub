@@ -2804,9 +2804,16 @@ window.handleForgotPassword = async function (e) {
   }
   status.className = 'status-alert';
   try {
-    await sendPasswordResetEmail(auth, email);
+    // OyoData's own branded email first; Firebase's built-in email is the fallback if it is off, slow or blocked
+    let sent = false;
+    try {
+      const r = await (await fetch(`${BACKEND_URL}/api/forgot-password`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) })).json();
+      if (r.status === true) sent = true;
+      else if (!r.useFirebase) throw new Error(r.message || 'Could not send the email.');
+    } catch (err) { if (!/Failed to fetch|NetworkError|Load failed|JSON/i.test(String(err.message))) throw err; }
+    if (!sent) await sendPasswordResetEmail(auth, email);
     status.className = 'status-alert success';
-    status.textContent = `Password reset link sent to ${email}. Check your inbox or spam folder.`;
+    status.textContent = `If an account exists for ${email}, a reset link is on its way. Check your inbox and spam folder.`;
   } catch (error) {
     status.className = 'status-alert error';
     status.textContent = error.message.replace('Firebase: ', '');
@@ -2848,6 +2855,7 @@ window.signupUser = async function (e) {
       const info = await api('/api/virtual-account', { action: 'get', name: fullName, phone });
       if (info.enabled && !info.askId && !(info.accounts || []).length) await api('/api/virtual-account', { action: 'create', name: fullName, phone });
     } catch (err) { /* the dashboard will offer it again */ }
+    api('/api/welcome-email', {}).catch(() => {}); // branded welcome email, never blocks signup
     status.textContent = 'All set! Redirecting...';
     setTimeout(() => {
       authBusy = false; btn.disabled = false; btn.textContent = 'Create Account'; status.className = 'status-alert';
