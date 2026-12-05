@@ -153,6 +153,17 @@ input:focus,textarea:focus,select:focus{border-color:#ff5a1f;box-shadow:0 0 0 4p
 .fin-row{display:flex;justify-content:space-between;gap:12px;padding:11px 2px;border-top:1px solid var(--line);font-weight:700;font-size:.9rem}
 .fin-row span:last-child{text-align:right}
 .fin-row small{display:block;font-weight:600;color:var(--muted);font-size:.74rem;margin-top:2px}
+
+.fin-split{display:flex;justify-content:space-between;gap:10px;font-size:.84rem;color:var(--muted);padding:3px 2px}
+.fin-split b{color:var(--text)}
+
+/* service switches */
+.svc-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 2px;border-top:1px solid var(--line);font-weight:700;font-size:.92rem;cursor:pointer}
+.svc-row small{display:block;font-weight:600;color:var(--muted);font-size:.74rem;margin-top:2px}
+input.sw{appearance:none;-webkit-appearance:none;width:50px;height:30px;padding:0;border:0;border-radius:999px;background:#d8d3e6;position:relative;flex:0 0 auto;cursor:pointer;transition:background .2s}
+input.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(20,17,31,.3);transition:transform .2s}
+input.sw:checked{background:linear-gradient(135deg,#2fae78,#1a7f4b)}
+input.sw:checked::after{transform:translateX(20px)}
 </style>
 </head>
 <body>
@@ -262,6 +273,11 @@ input:focus,textarea:focus,select:focus{border-color:#ff5a1f;box-shadow:0 0 0 4p
     <!-- SETTINGS -->
     <section id="tab-settings" class="hidden">
       <div class="card">
+        <h2>Services on the website</h2>
+        <p class="hint" style="margin:0 0 6px">Switch a service off to show "Coming soon" to customers and stop new orders for it. Switch it back on when it works again.</p>
+        <div id="svcList"><div class="skel"></div></div>
+      </div>
+      <div class="card">
         <h2>Data and exam PIN profit margin</h2>
         <label for="margin">Margin (%)</label>
         <input id="margin" type="number" min="0" max="100" step="0.1" />
@@ -366,17 +382,21 @@ async function loadOverview() {
 async function loadFinance() {
   const r = await call('/api/admin/finance?range=' + $('finRange').value);
   const names = { Data: 'Data', Airtime: 'Airtime', Cable: 'Cable TV', Electricity: 'Electricity', Exam: 'Exam PINs', 'Quick Buy': 'Quick Buy' };
-  const rows = Object.entries(r.by_type).sort((a, b) => b[1].sales - a[1].sales).map(([k, t]) => `
-    <div class="fin-row"><span>${esc(names[k] || k)}<small>${t.orders} order${t.orders === 1 ? '' : 's'}</small></span><span>${money(t.sales)}<small style="color:${t.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${t.tracked ? 'Profit ' + money(t.profit) : 'Profit n/a'}</small></span></div>`).join('');
-  const partial = r.orders_with_cost < r.orders;
+  const rows = Object.entries(r.by_type).sort((a, b) => b[1].sales - a[1].sales).map(([k, t]) => {
+    const counted = t.exact + t.estimated;
+    const tag = !counted ? 'Profit n/a' : (t.estimated ? 'Profit ~' : 'Profit ') + money(t.profit);
+    return `<div class="fin-row"><span>${esc(names[k] || k)}<small>${t.orders} order${t.orders === 1 ? '' : 's'}</small></span><span>${money(t.sales)}<small style="color:${t.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${tag}</small></span></div>`;
+  }).join('');
+  const est = r.estimated_orders > 0;
   $('finBody').innerHTML = `
     <div class="grid">
       <div class="stat"><small>Spent by customers</small><b>${money(r.sales)}</b></div>
-      <div class="stat"><small>Profit</small><b style="color:${r.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${money(r.profit)}</b></div>
+      <div class="stat"><small>Profit${est ? ' (about)' : ''}</small><b style="color:${r.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${est ? '~' : ''}${money(r.profit)}</b></div>
     </div>
     <p class="hint">${r.orders} order${r.orders === 1 ? '' : 's'} · wallet top-ups in this period: ${money(r.topups)}</p>
+    ${est ? `<div class="fin-split"><span>Exact (${r.exact_orders} orders)</span><b>${money(r.profit_exact)}</b></div><div class="fin-split"><span>Estimated (${r.estimated_orders} older orders)</span><b>~${money(r.profit_estimated)}</b></div>` : ''}
     ${rows ? '<div class="fin-list">' + rows + '</div>' : '<p class="empty">No sales in this period.</p>'}
-    <p class="hint">Profit is what customers paid minus what EasyAccess charged you.${partial ? ` It counts ${r.orders_with_cost} of ${r.orders} orders. Older orders and orders you marked delivered by hand have no recorded cost.` : ''} It does not include reseller upgrade fees, referral bonuses, or Korapay and PaymentPoint charges.${r.truncated ? ' Showing the latest 5,000 orders only.' : ''}</p>`;
+    <p class="hint">Exact profit is what customers paid minus what EasyAccess charged you, recorded on every order made since cost tracking began.${est ? ' Older orders have no recorded cost, so their profit is an estimate: the average cost of similar recorded orders, or your pricing formula worked backwards. Reseller discounts and custom prices make it approximate.' : ''}${r.no_cost_orders ? ` ${r.no_cost_orders} older airtime or electricity order${r.no_cost_orders === 1 ? '' : 's'} could not be estimated and ${r.no_cost_orders === 1 ? 'is' : 'are'} left out of profit.` : ''} Profit does not include reseller upgrade fees, referral bonuses, or Korapay and PaymentPoint charges.${r.truncated ? ' Showing the latest 5,000 orders only.' : ''}</p>`;
 }
 $('finRange').addEventListener('change', () => loadFinance().catch(err => toast(err.message, true)));
 
@@ -561,13 +581,28 @@ async function resetPrice(type, id, who = 'regular') {
   catch (err) { toast(err.message, true); }
 }
 
+/* ---------- services on / off ---------- */
+async function loadServices() {
+  const r = await call('/api/admin/services');
+  $('svcList').innerHTML = Object.entries(r.labels).map(([k, label]) => `
+    <label class="svc-row"><span>${esc(label)}<small>${r.services[k] ? 'On: customers can order' : 'Off: showing "Coming soon"'}</small></span>
+      <input type="checkbox" class="sw" ${r.services[k] ? 'checked' : ''} onchange="toggleService('${k}', this)" /></label>`).join('');
+}
+async function toggleService(key, box) {
+  const on = box.checked;
+  if (!confirm(on ? 'Switch this service ON for customers?' : 'Switch this service OFF? Customers will see "Coming soon".')) { box.checked = !on; return; }
+  try { const r = await call('/api/admin/services', 'POST', { service: key, enabled: on }); toast(r.message); loadServices(); }
+  catch (err) { box.checked = !on; toast(err.message, true); }
+}
+
 /* ---------- settings ---------- */
 function marginExample() {
   const m = Number($('margin').value);
   $('marginExample').textContent = Number.isFinite(m) ? `Example: a ₦1,000 plan from EasyAccess sells for about ${money(Math.ceil(1000 * (1 + m / 100) * 1.015))} (includes the 1.5% checkout fee).` : '';
 }
 $('margin').addEventListener('input', marginExample);
-async function loadSettings() { const r = await call('/api/admin/settings'); $('margin').value = r.settings.profit_margin_percent; marginExample(); }
+async function loadSettings() {
+  loadServices().catch(err => toast(err.message, true)); const r = await call('/api/admin/settings'); $('margin').value = r.settings.profit_margin_percent; marginExample(); }
 async function saveSettings() {
   const m = Number($('margin').value);
   if (!Number.isFinite(m) || m < 0 || m > 100) return toast('Enter a margin between 0 and 100.', true);
