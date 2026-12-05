@@ -717,6 +717,14 @@ html.is-standalone #view-dash{padding-bottom:112px}
 #view-landing .ih-card ol{margin:6px 0 12px 20px;font-size:.92rem;line-height:1.6}
 #view-landing .ih-card li{margin-bottom:6px}
 #view-landing .ih-card p{font-size:.8rem;color:#6f6a85}
+
+/* receipt rows */
+#view-dash .receipt-row{gap:14px;align-items:flex-start}
+#view-dash .receipt-val{overflow-wrap:anywhere;text-align:right;max-width:62%}
+
+/* services switched off in the admin panel */
+#view-dash .vtu-item.soon{opacity:.6;position:relative}
+#view-dash .vtu-item.soon::after{content:"Coming soon";position:absolute;top:8px;right:8px;background:#fff3e6;color:#b26a00;font-size:.58rem;font-weight:800;padding:3px 7px;border-radius:999px;letter-spacing:.02em}
 </style>
 </head>
 <body>
@@ -1530,32 +1538,12 @@ html.is-standalone #view-dash{padding-bottom:112px}
         <div class="receipt-amount" id="receiptAmount">₦0.00</div>
         <span class="tx-badge success" id="receiptBadge">SUCCESS</span>
 
-        <div class="receipt-details-list">
-          <div class="receipt-row">
-            <span class="receipt-label">Reference ID</span>
-            <span class="receipt-val" id="receiptRef">N/A</span>
-          </div>
-          <div class="receipt-row" id="receiptDetailRow" style="display:none;">
-            <span class="receipt-label">Details</span>
-            <span class="receipt-val pre" id="receiptDetail"></span>
-          </div>
-          <div class="receipt-row">
-            <span class="receipt-label">Date & Time</span>
-            <span class="receipt-val" id="receiptDate">N/A</span>
-          </div>
-          <div class="receipt-row">
-            <span class="receipt-label">Payment Method</span>
-            <span class="receipt-val" id="receiptType">Wallet</span>
-          </div>
-          <div class="receipt-row">
-            <span class="receipt-label">Account Email</span>
-            <span class="receipt-val" id="receiptUserEmail">N/A</span>
-          </div>
-        </div>
+        <div class="receipt-details-list" id="receiptRows"></div>
       </div>
 
-      <button class="btn-action" style="background: var(--brand-orange);" onclick="copyReceiptDetails()">Copy Reference ID</button>
-      <button class="btn-back" style="margin-top: 8px;" onclick="closeModal('modalReceipt')">Close Receipt</button>
+      <button class="btn-action" onclick="shareReceipt()">Share receipt</button>
+      <button class="btn-back" style="margin-top: 8px;" onclick="copyReceiptDetails()">Copy reference ID</button>
+      <button class="btn-back" style="margin-top: 8px;" onclick="closeModal('modalReceipt')">Close receipt</button>
     </div>
   </div>
 
@@ -1783,6 +1771,17 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       if (s && !s.classList.contains('loading')) { s.style.display = 'none'; s.className = 'status-alert'; s.textContent = ''; }
     }
 
+    // services switched off in the admin panel show "Coming soon" and cannot be opened
+    window.SERVICES = {};
+    const SERVICE_NAMES = { data: 'Data', airtime: 'Airtime', cable: 'Cable TV', electricity: 'Electricity', exam: 'Exam PIN' };
+    function applyServices(sv) {
+      window.SERVICES = sv || {};
+      document.querySelectorAll('#view-dash .vtu-item').forEach(el => {
+        const m = /openService\('(\w+)'\)/.exec(el.getAttribute('onclick') || '');
+        if (m) el.classList.toggle('soon', window.SERVICES[m[1]] === false);
+      });
+    }
+
     function statusClass(s) { return s === 'SUCCESS' ? 'success' : (s === 'PENDING' ? 'pending' : 'failed'); }
 
     function applyProfile(p) {
@@ -1803,6 +1802,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       try {
         const data = await api('/api/get-user-profile', { referredBy: localStorage.getItem('oyo_ref') || undefined });
         if (data.status && data.profile) applyProfile(data.profile);
+        if (data.services) applyServices(data.services);
         const msg = (data.announcement || '').trim();
         const bar = document.getElementById('announceBar');
         if (bar) { document.getElementById('announceText').textContent = msg; bar.style.display = msg ? 'block' : 'none'; }
@@ -2025,6 +2025,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
     };
 
     window.openService = function(type) {
+      if (window.SERVICES[type] === false) { alert(`${SERVICE_NAMES[type] || 'This service'} is coming soon.`); return; }
       document.getElementById('viewHome').style.display = 'none';
       document.getElementById('viewServices').style.display = 'none';
       document.getElementById('viewReferral').style.display = 'none';
@@ -2203,19 +2204,46 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
     };
 
     window.showDirectReceipt = function(tx) {
+      const money = n => `₦${Number(n).toLocaleString('en-NG')}`;
+      const SERVICE = { Data: 'Data bundle', Airtime: 'Airtime', Cable: 'Cable TV', Electricity: 'Electricity', Exam: 'Exam PIN', Upgrade: 'Reseller upgrade', Withdrawal: 'Withdrawal', 'Admin Adjustment': 'Wallet adjustment' };
+      const credit = isCredit(tx);
+      const service = SERVICE[tx.type] || (/Top Up/i.test(String(tx.title)) ? 'Wallet top-up' : /Referral/i.test(String(tx.title)) ? 'Referral earnings' : credit ? 'Wallet credit' : tx.type);
+      const isOrder = ['Data', 'Airtime', 'Cable', 'Electricity'].includes(tx.type);
+      // older transactions have no saved recipient: read the number from the title instead
+      const recipient = tx.recipient || (isOrder ? ((String(tx.title || '').match(/\d{10,11}/) || [])[0] || '') : '');
+      const recLabel = tx.type === 'Cable' ? 'Smartcard / IUC' : tx.type === 'Electricity' ? 'Meter number' : 'Phone number';
+      const when = tx.ts
+        ? new Date(tx.ts).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
+        : tx.date;
+      const title = String(tx.title || '');
+      const method = tx.method || (/Korapay/i.test(title) ? 'Korapay (card, USSD or bank)' : /Bank Transfer/i.test(title) ? 'Bank transfer to your account number' : /Referral/i.test(title) ? 'Referral wallet' : /^Admin/i.test(title) ? 'OyoData admin' : 'Wallet');
+      const detailLabel = tx.type === 'Electricity' ? 'Token' : tx.type === 'Exam' ? 'PINs' : 'Details';
+
+      const rows = [
+        ['Service', service],
+        ['Network / Provider', tx.network],
+        ['Plan / Package', tx.plan],
+        [recLabel, recipient],
+        ['Amount', money(tx.amount)],
+        ['Wallet balance after', tx.bal != null ? money(tx.bal) : ''],
+        ['Payment method', method],
+        ['Reference ID', tx.ref],
+        [detailLabel, String(tx.detail || '').replace(/^Token:\s*/i, ''), true],
+        ['Date & Time', when],
+        ['Account email', userEmailAddress]
+      ].filter(r => r[1]);
+
       document.getElementById('receiptTitle').textContent = tx.title;
-      document.getElementById('receiptAmount').textContent = `${isCredit(tx) ? '+' : '-'}₦${Number(tx.amount).toLocaleString('en-NG')}`;
-      document.getElementById('receiptRef').textContent = tx.ref;
-      document.getElementById('receiptDetail').textContent = tx.detail || '';
-      document.getElementById('receiptDetailRow').style.display = tx.detail ? 'flex' : 'none';
-      document.getElementById('receiptDate').textContent = tx.date;
-      document.getElementById('receiptType').textContent = tx.type;
-      document.getElementById('receiptUserEmail').textContent = userEmailAddress;
+      document.getElementById('receiptAmount').textContent = `${credit ? '+' : '-'}${money(tx.amount)}`;
+      document.getElementById('receiptRows').innerHTML = rows.map(([l, v, pre]) =>
+        `<div class="receipt-row"><span class="receipt-label">${qEsc(l)}</span><span class="receipt-val${pre ? ' pre' : ''}">${qEsc(v)}</span></div>`).join('');
 
       const badge = document.getElementById('receiptBadge');
       badge.textContent = tx.status;
       badge.className = `tx-badge ${statusClass(tx.status)}`;
 
+      // the same details as plain text, for sharing
+      window.__rcpt = { tx, text: ['OyoData Receipt', ...rows.map(([l, v]) => `${l}: ${v}`), `Status: ${tx.status}`, 'oyodata.com.ng'].join('\n') };
       openModal('modalReceipt');
     };
 
@@ -2224,10 +2252,21 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       if (tx) window.showDirectReceipt(tx);
     };
 
+    window.shareReceipt = async function() {
+      const text = window.__rcpt && window.__rcpt.text;
+      if (!text) return;
+      if (navigator.share) {
+        try { await navigator.share({ title: 'OyoData receipt', text }); return; }
+        catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      try { await navigator.clipboard.writeText(text); alert('Receipt copied. You can paste it anywhere.'); }
+      catch (e) { alert(text); }
+    };
+
     window.copyReceiptDetails = function() {
-      const refId = document.getElementById('receiptRef').textContent;
-      navigator.clipboard.writeText(refId);
-      alert(`Reference ID (${refId}) copied to clipboard!`);
+      const refId = window.__rcpt && window.__rcpt.tx.ref;
+      if (!refId) return;
+      navigator.clipboard.writeText(refId).then(() => alert(`Reference ID (${refId}) copied to clipboard!`), () => alert(refId));
     };
 
     // DATA PURCHASE: the server looks up the real price and takes the money
