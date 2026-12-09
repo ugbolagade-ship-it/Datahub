@@ -164,6 +164,10 @@ input.sw{appearance:none;-webkit-appearance:none;width:50px;height:30px;padding:
 input.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(20,17,31,.3);transition:transform .2s}
 input.sw:checked{background:linear-gradient(135deg,#2fae78,#1a7f4b)}
 input.sw:checked::after{transform:translateX(20px)}
+
+/* custom period for the money report */
+.fin-custom{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.fin-custom input[type=date]{padding:11px 10px;font-size:.92rem}
 </style>
 </head>
 <body>
@@ -208,8 +212,13 @@ input.sw:checked::after{transform:translateX(20px)}
         <div class="row" style="justify-content:space-between;margin-bottom:10px">
           <h2 style="margin:0">Money</h2>
           <select id="finRange" style="width:auto;padding:8px 12px">
-            <option value="today">Today</option><option value="7d" selected>Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option>
+            <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d" selected>Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option><option value="custom">Custom period</option>
           </select>
+        </div>
+        <div id="finCustom" class="fin-custom" hidden>
+          <div><label for="finFrom" style="margin-top:0">From</label><input type="date" id="finFrom" /></div>
+          <div><label for="finTo" style="margin-top:0">To</label><input type="date" id="finTo" /></div>
+          <button class="btn btn-dark" id="finApply" type="button" style="grid-column:1/-1">Show this period</button>
         </div>
         <div id="finBody"><div class="skel"></div></div>
       </div>
@@ -379,8 +388,23 @@ async function loadOverview() {
 }
 
 /* ---------- money report ---------- */
+const todayWAT = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+const shiftDay = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const fmtDay = ymd => new Date(ymd + 'T00:00:00Z').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+function finQuery() {
+  const range = $('finRange').value;
+  if (range !== 'custom') return 'range=' + range;
+  const f = $('finFrom').value, t = $('finTo').value;
+  if (!f || !t) throw new Error('Pick both a From and a To date.');
+  return `range=custom&from=${f}&to=${t}`;
+}
+function periodLabel(r) {
+  const names = { today: 'Today', yesterday: 'Yesterday', '7d': 'Last 7 days', '30d': 'Last 30 days', custom: 'Custom period', all: 'All time' };
+  if (r.range === 'all' || !r.period) return 'All time';
+  return `${names[r.range]} · ${r.period.from === r.period.to ? fmtDay(r.period.to) : fmtDay(r.period.from) + ' to ' + fmtDay(r.period.to)}`;
+}
 async function loadFinance() {
-  const r = await call('/api/admin/finance?range=' + $('finRange').value);
+  const r = await call('/api/admin/finance?' + finQuery());
   const names = { Data: 'Data', Airtime: 'Airtime', Cable: 'Cable TV', Electricity: 'Electricity', Exam: 'Exam PINs', 'Quick Buy': 'Quick Buy' };
   const rows = Object.entries(r.by_type).sort((a, b) => b[1].sales - a[1].sales).map(([k, t]) => {
     const counted = t.exact + t.estimated;
@@ -389,6 +413,7 @@ async function loadFinance() {
   }).join('');
   const est = r.estimated_orders > 0;
   $('finBody').innerHTML = `
+    <p class="hint" style="margin:0 0 10px"><b>${esc(periodLabel(r))}</b></p>
     <div class="grid">
       <div class="stat"><small>Spent by customers</small><b>${money(r.sales)}</b></div>
       <div class="stat"><small>Profit${est ? ' (about)' : ''}</small><b style="color:${r.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${est ? '~' : ''}${money(r.profit)}</b></div>
@@ -398,7 +423,13 @@ async function loadFinance() {
     ${rows ? '<div class="fin-list">' + rows + '</div>' : '<p class="empty">No sales in this period.</p>'}
     <p class="hint">Exact profit is what customers paid minus what EasyAccess charged you, recorded on every order made since cost tracking began.${est ? ' Older orders have no recorded cost, so their profit is an estimate: the average cost of similar recorded orders, or your pricing formula worked backwards. Reseller discounts and custom prices make it approximate.' : ''}${r.no_cost_orders ? ` ${r.no_cost_orders} older airtime or electricity order${r.no_cost_orders === 1 ? '' : 's'} could not be estimated and ${r.no_cost_orders === 1 ? 'is' : 'are'} left out of profit.` : ''} Profit does not include reseller upgrade fees, referral bonuses, or Korapay and PaymentPoint charges.${r.truncated ? ' Showing the latest 5,000 orders only.' : ''}</p>`;
 }
-$('finRange').addEventListener('change', () => loadFinance().catch(err => toast(err.message, true)));
+$('finRange').addEventListener('change', () => {
+  const custom = $('finRange').value === 'custom';
+  $('finCustom').hidden = !custom;
+  if (custom && !$('finFrom').value) { const t = todayWAT(); $('finTo').value = t; $('finFrom').value = shiftDay(t, -6); $('finTo').max = t; $('finFrom').max = t; }
+  loadFinance().catch(err => toast(err.message, true));
+});
+$('finApply').addEventListener('click', () => loadFinance().catch(err => toast(err.message, true)));
 
 /* ---------- users ---------- */
 $('searchForm').addEventListener('submit', e => { e.preventDefault(); loadUsers($('search').value.trim()).catch(err => toast(err.message, true)); });
