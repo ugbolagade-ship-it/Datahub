@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "ng.com.oyodata.app",
+      "sha256_cert_fingerprints": [
+        "15:6E:9A:74:8A:3B:32:B7:1E:09:99:DA:F9:77:87:C5:0D:33:59:82:F2:6B:F8:41:E0:D3:38:50:A0:88:EB:D8"
+      ]
+    }
+  }
+]
