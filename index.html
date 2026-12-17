@@ -1703,6 +1703,30 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebas
 import { getAuth, onAuthStateChanged, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 
 const BACKEND_URL = "https://datahub-qmzg.onrender.com";
+
+// Two routes to the server: through this website (it forwards /api/... to the server) or straight to the server.
+// Some phone networks cannot reach the server directly but can always reach the website, so the first route that answers is used.
+let basePromise = null;
+function pickBase() {
+  if (!basePromise) basePromise = (async () => {
+    const saved = sessionStorage.getItem('oyo_base');
+    if (saved !== null) return saved;
+    const probe = base => new Promise((resolve, reject) => {
+      const c = new AbortController(), t = setTimeout(() => c.abort(), 12000);
+      fetch(base + '/api/health', { cache: 'no-store', signal: c.signal })
+        .then(r => (r.ok ? r.json() : Promise.reject(new Error('bad'))))
+        .then(j => (j && j.ok ? resolve(base) : reject(new Error('bad'))), reject)
+        .finally(() => clearTimeout(t));
+    });
+    try { const winner = await Promise.any([probe(''), probe(BACKEND_URL)]); sessionStorage.setItem('oyo_base', winner); return winner; }
+    catch (e) { basePromise = null; return BACKEND_URL; }
+  })();
+  return basePromise;
+}
+async function bfetch(path, opts) {
+  try { return await fetch((await pickBase()) + path, opts); }
+  catch (e) { sessionStorage.removeItem('oyo_base'); basePromise = null; throw e; } // route died: test both again next time
+}
 const KORAPAY_PUBLIC_KEY = "pk_live_qMvFy8kc7XSFtzWAsSYrSGgCwSgPcchuttv2zNAL";
 const firebaseConfig = {
   apiKey: "AIzaSyDgj3g2-VwCf4oWnETazpxxPvl2vpyl3Mo",
@@ -1736,7 +1760,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       const user = auth.currentUser;
       if (!user) throw new Error('Not logged in');
       const token = await user.getIdToken();
-      const res = await fetch(`${BACKEND_URL}${path}`, {
+      const res = await bfetch(`${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(body)
@@ -2081,7 +2105,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       loadedPlansMap = {};
 
       try {
-        const response = await fetch(`${BACKEND_URL}/api/get-plans?product_type=${formattedProductType}&is_reseller=${isReseller}`);
+        const response = await bfetch(`/api/get-plans?product_type=${formattedProductType}&is_reseller=${isReseller}`);
         const data = await response.json();
 
         select.innerHTML = '<option value="">Select Plan</option>';
@@ -2123,7 +2147,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       select.innerHTML = '<option value="">Loading packages...</option>';
 
       try {
-        const response = await fetch(`${BACKEND_URL}/api/get-plans?product_type=${selectedCableCompany}&is_reseller=${isReseller}`);
+        const response = await bfetch(`/api/get-plans?product_type=${selectedCableCompany}&is_reseller=${isReseller}`);
         const data = await response.json();
 
         select.innerHTML = '<option value="">Select Package</option>';
@@ -2418,7 +2442,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       window.examUnitPrice = 0;
       note.textContent = 'Checking price...';
       try {
-        const res = await fetch(`${BACKEND_URL}/api/get-plans?product_type=${type}&is_reseller=${isReseller}`);
+        const res = await bfetch(`/api/get-plans?product_type=${type}&is_reseller=${isReseller}`);
         const data = await res.json();
         const p = data.plans && data.plans[0];
         if (p) { window.examUnitPrice = Number(p.price); window.updateExamTotal(); }
@@ -2520,7 +2544,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       quickPlans = {}; window.updateQuickTotal();
       sel.innerHTML = '<option value="">Loading plans...</option>';
       try {
-        const res = await fetch(`${BACKEND_URL}/api/get-plans?product_type=${quickProduct()}&is_reseller=false`);
+        const res = await bfetch(`/api/get-plans?product_type=${quickProduct()}&is_reseller=false`);
         const data = await res.json();
         const plans = data.plans || [];
         sel.innerHTML = '';
@@ -2559,7 +2583,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       if (n > 15) return;
       await new Promise(r => setTimeout(r, 4000));
       try {
-        const res = await fetch(`${BACKEND_URL}/api/quick-buy/status?reference=${reference}`);
+        const res = await bfetch(`/api/quick-buy/status?reference=${reference}`);
         const d = await res.json();
         if (d.reference) { quickApply(d); if (d.status === 'pending') return pollQuick(reference, n + 1); }
       } catch (e) { return pollQuick(reference, n + 1); }
@@ -2569,7 +2593,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       const btn = document.getElementById('buyBtn');
       quickAlert('', 'Payment received. Confirming and delivering your data...');
       try {
-        const res = await fetch(`${BACKEND_URL}/api/quick-buy/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reference }) });
+        const res = await bfetch(`/api/quick-buy/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reference }) });
         const d = await res.json();
         if (d.reference) { quickApply(d); if (d.status === 'pending') pollQuick(reference, 0); }
         else quickAlert('error', `${d.message || 'Could not confirm yet.'} Reference: ${reference}`);
@@ -2591,7 +2615,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       if (!window.Korapay) { quickAlert('error', 'Payment window could not load. Please refresh and try again.'); return; }
       quickBusy = true; setQuickBtn(true); quickAlert('', 'Preparing your order...');
       try {
-        const res = await fetch(`${BACKEND_URL}/api/quick-buy/init`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ network: QUICK_NETS[quickNet].id, product_type: quickProduct(), dataplan: planId, mobileno: phone, email }) });
+        const res = await bfetch(`/api/quick-buy/init`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ network: QUICK_NETS[quickNet].id, product_type: quickProduct(), dataplan: planId, mobileno: phone, email }) });
         const init = await res.json();
         if (!init.status) throw new Error(init.message || 'Could not start your order.');
         quickUpsert({ reference: init.reference, mobileno: phone, plan: init.plan_name, amount: init.amount, date: new Date().toLocaleString('en-GB'), status: 'awaiting' });
@@ -2619,7 +2643,7 @@ if (window.navigator.standalone === true) document.documentElement.classList.add
       list = await Promise.all(list.map(async r => {
         if (r.status === 'success' || r.status === 'failed') return r;
         try {
-          const res = await fetch(`${BACKEND_URL}/api/quick-buy/status?reference=${r.reference}`);
+          const res = await bfetch(`/api/quick-buy/status?reference=${r.reference}`);
           const d = await res.json();
           return d.reference ? quickUpsert({ reference: d.reference, status: d.status }) : r;
         } catch (err) { return r; }
@@ -2846,7 +2870,7 @@ window.handleForgotPassword = async function (e) {
     // OyoData's own branded email first; Firebase's built-in email is the fallback if it is off, slow or blocked
     let sent = false;
     try {
-      const r = await (await fetch(`${BACKEND_URL}/api/forgot-password`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) })).json();
+      const r = await (await bfetch(`/api/forgot-password`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) })).json();
       if (r.status === true) sent = true;
       else if (!r.useFirebase) throw new Error(r.message || 'Could not send the email.');
     } catch (err) { if (!/Failed to fetch|NetworkError|Load failed|JSON/i.test(String(err.message))) throw err; }
