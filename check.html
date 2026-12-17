@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<title>Network check | OyoData</title>
+<link rel="icon" href="/favicon.ico" sizes="48x48" />
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fbf7f1;color:#14111f;line-height:1.55;padding:18px 16px 50px;max-width:560px;margin:0 auto}
+h1{font-size:1.5rem;margin:10px 0 6px;letter-spacing:-.02em}
+p{color:#4a4660;font-size:.92rem;margin-bottom:12px}
+.row{background:#fff;border:1px solid rgba(20,17,31,.07);border-radius:16px;padding:13px 14px;margin-bottom:10px;display:flex;justify-content:space-between;gap:12px;align-items:center}
+.row b{display:block;font-size:.92rem}.row small{color:#6f6a85;font-size:.76rem}
+.tag{font-weight:800;font-size:.8rem;white-space:nowrap;padding:5px 10px;border-radius:999px}
+.wait{background:#fff4e0;color:#b26a00}.ok{background:#e6f6ee;color:#1a7f4b}.bad{background:#fdeceb;color:#d7381e}
+button{border:0;border-radius:14px;padding:13px 18px;font-weight:800;font-size:.95rem;background:linear-gradient(135deg,#ffa338,#ff5a1f 60%,#e0301e);color:#fff;margin:6px 8px 12px 0}
+button.alt{background:#14111f}
+#summary{background:#fff3e6;border:1px solid #ffd9b0;border-radius:16px;padding:14px;font-size:.9rem;color:#5c3a00;margin:12px 0;display:none}
+</style>
+</head>
+<body>
+<h1>Network check</h1>
+<p>This tests whether your phone's network can reach each part of OyoData. It takes about 10 seconds. After it finishes, tap <b>Copy results</b> and send them to us on WhatsApp, with the name of your network (MTN, Glo, Airtel or 9mobile).</p>
+<button id="run">Run check again</button><button id="copy" class="alt">Copy results</button>
+<div id="list"></div>
+<div id="summary"></div>
+<p style="font-size:.8rem">Support: <a href="https://wa.me/2348148965859">WhatsApp 0814 896 5859</a></p>
+<script>
+const TESTS = [
+  { id: 'site', name: 'OyoData website', url: location.origin + '/favicon.ico', hint: 'The page you are on.' },
+  { id: 'api', name: 'OyoData server', url: 'https://datahub-qmzg.onrender.com/', hint: 'Needed for wallet, plans and orders.' },
+  { id: 'api2', name: 'OyoData server, through our website', url: location.origin + '/api/health', strict: true, hint: 'The second route. Needs the website to forward /api to the server.' },
+  { id: 'fb1', name: 'Login service (files)', url: 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js', hint: 'Needed to open the app and log in.' },
+  { id: 'fb2', name: 'Login service (accounts)', url: 'https://identitytoolkit.googleapis.com/', hint: 'Needed to log in.' },
+  { id: 'pay', name: 'Payment window (Korapay)', url: 'https://korablobstorage.blob.core.windows.net/modal-bucket/korapay-collections.min.js', hint: 'Needed to top up by card.' },
+  { id: 'font', name: 'Fonts', url: 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans', hint: 'Only affects how text looks.' }
+];
+const results = {};
+const list = document.getElementById('list');
+function draw() {
+  list.innerHTML = TESTS.map(t => {
+    const r = results[t.id];
+    const tag = !r ? '<span class="tag wait">Checking…</span>' : r.ok ? `<span class="tag ok">Reachable · ${r.ms} ms</span>` : `<span class="tag bad">${r.timeout ? 'No answer (blocked?)' : 'Blocked'}</span>`;
+    return `<div class="row"><div><b>${t.name}</b><small>${t.hint}</small></div>${tag}</div>`;
+  }).join('');
+}
+async function probe(u, strict) {
+  const t0 = performance.now(), c = new AbortController(), timer = setTimeout(() => c.abort(), 10000);
+  try { const r = await fetch(u + (u.includes('?') ? '&' : '?') + '_=' + Date.now(), strict ? { cache: 'no-store', signal: c.signal } : { mode: 'no-cors', cache: 'no-store', signal: c.signal }); if (strict && !r.ok) throw new Error('not ok'); return { ok: true, ms: Math.round(performance.now() - t0) }; }
+  catch (e) { return { ok: false, ms: Math.round(performance.now() - t0), timeout: c.signal.aborted }; }
+  finally { clearTimeout(timer); }
+}
+function summarise() {
+  const bad = TESTS.filter(t => !results[t.id].ok).map(t => t.id);
+  if (bad.length === 1 && bad[0] === 'api2' && false) return;
+  const box = document.getElementById('summary'); box.style.display = 'block';
+  if (!bad.length) box.textContent = 'Everything is reachable from this network. If OyoData still misbehaves, tell us exactly what you see.';
+  else if (bad.includes('api') && !bad.includes('api2')) box.textContent = 'This network cannot reach the OyoData server directly, but the route through our website works, so the app will still load your balance and history.';
+  else if (bad.includes('api') && bad.includes('api2')) box.textContent = 'This network cannot reach the OyoData server either way. That is why the balance, history or plans may not load without a VPN. Please send us these results.';
+  else if (bad.includes('api2')) box.textContent = 'The server works directly. The second route through our website is not set up, which only matters for networks that block the server.';
+  else if (bad.includes('fb1') || bad.includes('fb2')) box.textContent = 'This network cannot reach the login service. Please send us these results.';
+  else box.textContent = 'Only minor items are blocked (such as fonts or the payment window). Please send us these results.';
+}
+async function run() {
+  document.getElementById('summary').style.display = 'none';
+  for (const k in results) delete results[k];
+  draw();
+  await Promise.all(TESTS.map(async t => { results[t.id] = await probe(t.url, t.strict); draw(); }));
+  summarise();
+}
+document.getElementById('run').onclick = run;
+document.getElementById('copy').onclick = () => {
+  const lines = TESTS.map(t => `${t.name}: ${results[t.id] ? (results[t.id].ok ? 'OK ' + results[t.id].ms + 'ms' : (results[t.id].timeout ? 'NO ANSWER' : 'BLOCKED')) : 'not finished'}`);
+  const text = `OyoData network check\n${new Date().toLocaleString()}\n${lines.join('\n')}\nNetwork: `;
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => alert('Copied. Paste it in WhatsApp and add your network name.'), () => alert(text));
+};
+run();
+</script>
+</body>
+</html>
