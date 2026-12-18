@@ -642,9 +642,9 @@ async function saveSettings() {
   catch (err) { toast(err.message, true); }
 }
 
-async function refreshDots() { try { const s = await call('/api/admin/stats'); setDot('dotOrders', s.pending_orders); setDot('dotWd', s.pending_withdrawals); } catch (e) {} }
+async function refreshDots() { try { const s = await call('/api/admin/counts'); setDot('dotOrders', s.pending_orders); setDot('dotWd', s.pending_withdrawals); } catch (e) {} }
 
-setInterval(() => { if (KEY && !document.hidden) refreshDots(); }, 60000);
+setInterval(() => { if (KEY && !document.hidden) refreshDots(); }, 180000); // every 3 minutes, and only the two small counts
 
 /* ---------- auto sign-in if the key is remembered for this tab ---------- */
 if (KEY) {
